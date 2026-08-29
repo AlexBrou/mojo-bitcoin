@@ -1,0 +1,3 @@
+[submodule "mojo-secp256k1"]
+	path = vendor/mojo-secp256k1
+	url = https://github.com/AlexBrou/mojo-elipticcurvecryptography.git

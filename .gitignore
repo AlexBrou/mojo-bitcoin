@@ -1,0 +1,8 @@
+# Dependencies are precompiled into here by tools/build_deps.sh. Never commit
+# them: a .mojopkg is tied to the exact compiler that produced it.
+.deps/
+.pixi/
+build/
+*.mojopkg
+__pycache__/
+.DS_Store
