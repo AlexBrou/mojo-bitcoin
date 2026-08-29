@@ -106,6 +106,30 @@ def geq_order(d: Limbs) -> Bool:
 
 
 @always_inline
+def reduce_once(d: Limbs) -> Limbs:
+    """Bring a value below `n` with a single conditional subtraction.
+
+    Correct only for inputs under `2n`, which is what a 256-bit hash is: any
+    32-byte value is below 2^256, and `n` is greater than 2^255. Used to read a
+    sighash as a scalar the way ECDSA does.
+
+    Takes its argument borrowed and mutates a local copy. The `var d` form,
+    which mutates the parameter in place, miscompiles here: correct on its own,
+    it produced garbage once the function was called from a test running under
+    `TestSuite`. `add_mod_order` below has always used this shape and has never
+    misbehaved. See the note in CLAUDE.md.
+    """
+    var out = d.copy()
+    if geq_order(out):
+        var borrow: UInt64 = 0
+        for i in range(8):
+            var t = UInt64(out[i]) - UInt64(order_limb(i)) - borrow
+            out[i] = UInt32(t & 0xFFFFFFFF)
+            borrow = (t >> 63) & 1
+    return out^
+
+
+@always_inline
 def add_mod_order(a: Limbs, b: Limbs) -> Limbs:
     """`(a + b) mod n`, for `a` and `b` already below `n`.
 

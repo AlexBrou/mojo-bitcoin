@@ -388,6 +388,116 @@ def gen_vanity():
           "CHILD fields: index, secret, p2wpkh, p2pkh, p2sh-p2wpkh.")
 
 
+# ------------------------------------------------------------ QSB pinning
+
+
+def recover_pubkey(r, s, z, recid):
+    """ECDSA public key recovery, from scratch.
+
+    Q = r^-1 (sR - zG), where R is the curve point with x == r and the parity
+    given by recid. Both parities verify against the same signature, which is
+    why the pinning search gets two candidates per sighash.
+    """
+    x = r
+    ysq = (pow(x, 3, P) + 7) % P
+    y = pow(ysq, (P + 1) // 4, P)
+    if (y * y - ysq) % P != 0:
+        return None                      # r is not a valid x-coordinate
+    if (y & 1) != (recid & 1):
+        y = P - y
+    R = (x, y)
+    rinv = pow(r, N - 2, N)
+    sR = point_mul(s % N, R)
+    zG = point_mul(z % N)
+    Q = point_mul(rinv, point_add(sR, (zG[0], (-zG[1]) % P)))
+    return Q
+
+
+def varint(v):
+    if v < 0xFD:
+        return bytes([v])
+    if v <= 0xFFFF:
+        return b"\xfd" + v.to_bytes(2, "little")
+    if v <= 0xFFFFFFFF:
+        return b"\xfe" + v.to_bytes(4, "little")
+    return b"\xff" + v.to_bytes(8, "little")
+
+
+def legacy_sighash(version, txid, vout, script_code, outputs, sequence,
+                   locktime, hashtype=1):
+    """The legacy SIGHASH_ALL preimage for a single-input transaction."""
+    pre = (
+        version.to_bytes(4, "little")
+        + varint(1)
+        + txid
+        + vout.to_bytes(4, "little")
+        + varint(len(script_code))
+        + script_code
+        + sequence.to_bytes(4, "little")
+        + outputs
+        + locktime.to_bytes(4, "little")
+        + hashtype.to_bytes(4, "little")
+    )
+    return hashlib.sha256(hashlib.sha256(pre).digest()).digest()
+
+
+def gen_pinning():
+    """Vectors for every step of the QSB pinning inner loop."""
+    out = []
+
+    # 1. The legacy sighash, at script lengths that straddle SHA-256 block
+    #    boundaries -- which is where the midstate optimisation can go wrong.
+    for script_len in [0, 1, 25, 63, 64, 65, 127, 128, 129, 1000, 5000]:
+        script_code = bytes(rnd.randrange(256) for _ in range(script_len))
+        txid = bytes(rnd.randrange(256) for _ in range(32))
+        outputs = varint(1) + (50000).to_bytes(8, "little") + varint(22) + bytes(
+            [0x00, 0x14] + [rnd.randrange(256) for _ in range(20)]
+        )
+        version, vout = 2, rnd.randrange(4)
+        for _ in range(2):
+            seq = rnd.randrange(2**32)
+            lt = rnd.randrange(2**32)
+            z = legacy_sighash(version, txid, vout, script_code, outputs, seq, lt)
+            out.append(
+                f"SIGHASH {version} {txid.hex()} {vout} {script_code.hex()} "
+                f"{outputs.hex()} {seq} {lt} {z.hex()}"
+            )
+
+    # 2. Public key recovery with a fixed (r, s), both parities.
+    for _ in range(24):
+        d = rnd.randrange(1, N)
+        k = rnd.randrange(1, N)
+        R = point_mul(k)
+        r = R[0] % N
+        msg = rnd.randrange(1, N)
+        s = (pow(k, N - 2, N) * (msg + r * d)) % N
+        if r == 0 or s == 0:
+            continue
+        z = rnd.randrange(1, N)
+        q0 = recover_pubkey(r, s, z, 0)
+        q1 = recover_pubkey(r, s, z, 1)
+        if q0 is None or q1 is None:
+            continue
+        out.append(
+            f"RECOVER {r:064x} {s:064x} {z:064x} "
+            f"{ser33(q0).hex()} {ser33(q1).hex()}"
+        )
+
+    # 3. The puzzle hash: plain RIPEMD-160 of the compressed key. Not HASH160
+    #    -- OP_RIPEMD160 is a single hash, and using HASH160 here would search
+    #    for a solution to the wrong puzzle.
+    for _ in range(16):
+        pub = ser33(point_mul(rnd.randrange(1, N)))
+        out.append(
+            f"PUZZLE {pub.hex()} {hashlib.new('ripemd160', pub).hexdigest()}"
+        )
+
+    write("pinning.txt", out,
+          "QSB pinning. SIGHASH: version, txid, vout, scriptCode, outputs, "
+          "sequence, locktime, sighash. RECOVER: r, s, z, key(recid 0), "
+          "key(recid 1). PUZZLE: pubkey, RIPEMD160.")
+
+
 def main():
     if not os.path.isdir(DATA):
         sys.exit("tools/data is missing; run tools/fetch_data.sh first")
@@ -400,6 +510,7 @@ def main():
     gen_bip32()
     gen_address()
     gen_vanity()
+    gen_pinning()
     print("done")
 
 

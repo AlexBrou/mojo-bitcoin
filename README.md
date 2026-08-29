@@ -1,8 +1,9 @@
 # mojo-bitcoin
 
 A Bitcoin wallet in [Mojo](https://mojolang.org): seed phrases from kernel
-randomness, key derivation down a path, and a vanity address search built to
-run on the GPU.
+randomness, key derivation down a path, a vanity address search built to run on
+the GPU, and the proof of work behind the first quantum-safe Bitcoin
+transaction.
 
 Built on [mojo-secp256k1](https://github.com/AlexBrou/mojo-elipticcurvecryptography)
 — a port of libsecp256k1 — which it consumes as a precompiled package.
@@ -85,6 +86,8 @@ Five runnable files in [examples/](examples/), smallest first:
 | `find_address_gpu.mojo` | the same search on the GPU |
 | `wallet.mojo` | a small CLI: generate a wallet, print its first addresses |
 | `vanity.mojo` | the full search CLI, with `--gpu`, `--prefix`, `--kind` |
+| `qsb_pinning.mojo` | solve a quantum-safe transaction-pinning puzzle |
+| `node/verify_pinning.js` | re-check a solve with bitcoinjs-lib |
 
 ```bash
 ./tools/mojo.sh run examples/seed.mojo
@@ -150,6 +153,8 @@ var hits = gpu.search(ctx, ck, target, net, 0, 2000000, 1)
 | Addresses | P2PKH (`1…`), P2SH-P2WPKH (`3…`), P2WPKH (`bc1q…`) |
 | Networks | mainnet and testnet |
 | Export | WIF, and xprv/xpub (also zprv/zpub, yprv/ypub) |
+
+Also: QSB transaction pinning (see below), on the CPU and the GPU.
 
 Not supported: Taproot, watch-only derivation from an xpub, non-English
 wordlists, and building or signing transactions.
@@ -257,6 +262,132 @@ next step.
 Small batches lose: at 16k candidates the launch and the round trip dominate
 and the GPU is only 7× ahead. `--gpu` is worth it from about 64k candidates,
 which is any target of four characters or more.
+
+## Quantum-safe transaction pinning
+
+In August 2026 StarkWare mined the [first quantum-safe Bitcoin
+transaction][blog], using a scheme by Avihu Levy that needs no protocol change.
+This library implements its **proof of work** — phase one, transaction pinning
+— on the CPU and the GPU.
+
+[blog]: https://starkware.co/blog/the-first-quantum-safe-bitcoin-transaction-has-been-mined/
+
+### What the puzzle is
+
+A Bitcoin address hides your public key until you spend. The moment you do, it
+sits in the mempool for ten minutes — the window a quantum computer with Shor's
+algorithm would need. QSB closes it:
+
+1. The locking script hardcodes an ECDSA signature `(r, s)`.
+2. Because `(r, s)` are fixed, the public key that satisfies `OP_CHECKSIG` is
+   not chosen — it is **determined** by the transaction's sighash, through
+   ordinary key recovery. No secret is involved; anyone can compute it.
+3. The script takes `OP_RIPEMD160` of that key and requires the 20 bytes to
+   parse as a **DER signature**. Twenty random bytes do so with probability
+   **2⁻⁴⁶·⁴**.
+
+So changing any part of the transaction changes the key, changes the hash, and
+breaks the puzzle. An adversary who recovers your private key with Shor still
+faces a RIPEMD-160 pre-image search to redirect the funds — and Shor does not
+help with hashes. ECDSA is used as a vehicle, not as a security assumption.
+
+### Solving one
+
+```
+$ ./tools/mojo.sh run examples/qsb_pinning.mojo -- --gpu --level 3
+
+puzzle          : level 3 of 7, 2^-24
+device          : Apple M5 Pro
+
+SOLVED in 2.893105 s
+  sequence     : 2644244
+  derived key  : 03431b4cefb87e04758815a183cae1121c20e7aa69320672a0ac33abb34136a7f6
+  RIPEMD160    : 301102fd8efe8ce09b69e22e5919a60d5dfe23af
+                 ^^ ^^ ^^  DER SEQUENCE, length 17, INTEGER tag
+```
+
+`--level` walks a ladder of *genuine prefixes* of the mainnet puzzle — the same
+bytes, checked as far as the level goes. Level 7 is the real thing:
+
+| level | pins down | odds | expected on this GPU |
+|---:|---|---:|---|
+| 1 | `0x30` | 2⁻⁸ | instant |
+| 2 | + length `17` | 2⁻¹⁶ | instant |
+| 3 | + `0x02` for r | 2⁻²⁴ | ~3 s |
+| 4 | + r length in range | 2⁻²⁸·⁴ | ~3 min |
+| 5 | + `0x02` for s | 2⁻³⁶·⁴ | ~12 hours |
+| 7 | + r, s positive and minimal | 2⁻⁴⁶·⁴ | ~540 days |
+
+Grinding is a geometric process, so a given run lands anywhere around the mean.
+Two solves actually produced here:
+
+```
+level 3   2.99 s     360 020 candidates    301102fd8efe8ce09b69e22e5919a60d5dfe23af
+level 4   334.49 s   359 979 975           3011020c1d46bb3453fabb42fda2fdfea34fb382
+                                           ^^ ^^ ^^ ^^
+                                           |  |  |  +-- r length 12, in range
+                                           |  |  +----- INTEGER tag
+                                           |  +-------- length 17
+                                           +----------- SEQUENCE
+```
+
+### CPU vs GPU
+
+`bench/bench_pinning.mojo`, 5 KB scriptCode, on an M5 Pro:
+
+| batch | CPU (1 core) | GPU | speedup |
+|---:|---:|---:|---:|
+| 16,384 | 117.4 k/s | 610.5 k/s | 5.2× |
+| 262,144 | 117.4 k/s | 964.6 k/s | 8.2× |
+| 1,048,576 | 117.4 k/s | 1.03 M/s | **8.8×** |
+
+Each candidate tests two keys — recovery yields one for `R` and one for `−R`,
+and both satisfy `OP_CHECKSIG` — so that is **2.07 M puzzle evaluations/second**
+on the GPU against 235 k/s on a core.
+
+A full 2⁻⁴⁶·⁴ solve is ~540 days here, against a reported 4.7 days on one
+RTX PRO 6000 and ~6 hours on a fleet of eight. This is not a machine for
+mining one; it is an implementation you can read, test and check.
+
+### Verified by bitcoinjs-lib
+
+A solve is written to JSON and re-checked by a completely separate stack —
+bitcoinjs-lib for the sighash and RIPEMD-160, @noble/curves for the EC:
+
+```
+$ cd examples/node && npm install && node verify_pinning.js ../../qsb_pinning.json
+
+1. the transaction hashes to the claimed sighash
+  PASS  bitcoinjs hashForSignature
+2. the derived key is what ECDSA recovery gives
+  PASS  @noble/curves recoverPublicKey
+3. the hardcoded signature verifies against that key
+  PASS  secp256k1.verify(sigNonce, sighash, keyNonce)
+4. RIPEMD-160 of that key is the claimed puzzle output
+  PASS  bitcoinjs crypto.ripemd160
+5. those 20 bytes read as a DER signature
+     3011020c1d46bb3453fabb42fda2fdfea34fb382
+     [x] level 1: 0x30 SEQUENCE tag
+     [x] level 2: + length byte 17
+     [x] level 3: + 0x02 INTEGER tag for r
+     [x] level 4: + r length in range
+     [ ] level 5: + 0x02 INTEGER tag for s
+     ...
+ALL CHECKS PASSED — bitcoinjs-lib and @noble/curves agree with mojo-bitcoin.
+```
+
+Those five checks are exactly what the locking script does. The cross-check has
+already paid for itself: the example originally filled its scriptCode with
+`0xab`, which is `OP_CODESEPARATOR` — a byte the legacy sighash strips before
+hashing. bitcoinjs caught the disagreement immediately.
+
+### What is not here
+
+Only pinning. A complete QSB spend also needs two **digest rounds** (subset
+selection over ~150 dummy signatures, with `FindAndDelete` changing the
+scriptCode per candidate), HORS one-time signatures, a 10 KB script generator
+inside a 201-opcode budget, and transaction assembly. None of that is GPU work,
+and all of it is a project in its own right.
 
 ## Correctness
 

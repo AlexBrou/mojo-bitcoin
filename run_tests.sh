@@ -23,7 +23,7 @@ for t in tests/test_*.mojo; do
     # Only the kernel test needs a device. test_gpu_scalar.mojo checks the
     # kernel's arithmetic on the CPU and must always run.
     case "$t" in
-        tests/test_vanity_gpu.mojo)
+        tests/test_vanity_gpu.mojo | tests/test_pinning_gpu.mojo)
             if [ "${BITCOIN_SKIP_GPU:-0}" = "1" ]; then
                 echo "=== $t (skipped: BITCOIN_SKIP_GPU=1)"
                 continue

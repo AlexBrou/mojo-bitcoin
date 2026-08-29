@@ -16,6 +16,7 @@ from bitcoin.gpu_scalar import (
     from_be_bytes,
     geq_order,
     is_zero,
+    reduce_once,
     to_be_bytes,
 )
 from bitcoin.rng import random_bytes
@@ -124,6 +125,43 @@ def test_add_edge_cases() raises:
             from_be_bytes(_arr(x)), from_be_bytes(_arr(zero))
         )
         assert_equal(bytes_to_hex(to_be_bytes(r3)), bytes_to_hex(x))
+
+
+def test_reduce_once_matches_scalar() raises:
+    """Reading 32 bytes as a scalar must match the dependency's reduction.
+
+    This is how the pinning kernel turns a sighash into a scalar, so a
+    disagreement here would put the GPU on a different curve point than the CPU
+    for exactly the inputs that overflow n -- about one in 2^128, which is to
+    say never in a test unless the test forces it.
+    """
+    for _ in range(512):
+        var b = random_bytes(32)
+        var want = Scalar.from_bytes(b)[0]
+        var got = reduce_once(from_be_bytes(_arr(b)))
+        assert_equal(
+            bytes_to_hex(to_be_bytes(got)), bytes_to_hex(want.to_bytes())
+        )
+
+    # Force the overflow branch: values at and just above n.
+    var n = hex_to_bytes(ORDER_HEX)
+    assert_true(is_zero(reduce_once(from_be_bytes(_arr(n)))))
+
+    var over = hex_to_bytes(ORDER_HEX)
+    over[31] += 1
+    var r = reduce_once(from_be_bytes(_arr(over)))
+    assert_equal(
+        bytes_to_hex(to_be_bytes(r)),
+        bytes_to_hex(Scalar.from_bytes(over)[0].to_bytes()),
+    )
+
+    var maxv = List[UInt8](length=32, fill=0xFF)
+    var rm = reduce_once(from_be_bytes(_arr(maxv)))
+    assert_false(geq_order(rm))
+    assert_equal(
+        bytes_to_hex(to_be_bytes(rm)),
+        bytes_to_hex(Scalar.from_bytes(maxv)[0].to_bytes()),
+    )
 
 
 def main() raises:

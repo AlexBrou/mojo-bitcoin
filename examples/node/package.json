@@ -1,0 +1,14 @@
+{
+  "name": "mojo-bitcoin-qsb-verify",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Independent verification of a mojo-bitcoin QSB pinning solve, using bitcoinjs-lib",
+  "scripts": {
+    "verify": "node verify_pinning.js ../../qsb_pinning.json"
+  },
+  "dependencies": {
+    "bitcoinjs-lib": "^6.1.7",
+    "@noble/curves": "^1.9.0"
+  }
+}

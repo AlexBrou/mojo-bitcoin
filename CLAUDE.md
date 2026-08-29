@@ -13,7 +13,9 @@ Three things it does:
 1. generate a seed phrase from kernel randomness (`rng.mojo`, `bip39.mojo`);
 2. derive key pairs down a derivation path (`bip32.mojo`);
 3. find addresses of a given seed containing a substring, on the CPU
-   (`vanity.mojo`) or the GPU (`vanity_gpu.mojo`).
+   (`vanity.mojo`) or the GPU (`vanity_gpu.mojo`);
+4. solve a QSB transaction-pinning puzzle (`pinning.mojo`, `pinning_gpu.mojo`)
+   — the proof of work behind the first quantum-safe Bitcoin spend.
 
 Everything the curve does comes from the dependency. This repository adds the
 primitives it does not have — SHA-512, RIPEMD-160, Base58, Bech32 — and the
@@ -61,7 +63,10 @@ git submodule update --init --recursive   # required
 ./tools/mojo.sh run examples/wallet.mojo  # generate a wallet
 ./tools/mojo.sh run examples/vanity.mojo -- --target sat
 ./tools/mojo.sh run bench/bench.mojo      # CPU benchmarks, stage by stage
-./tools/mojo.sh run bench/bench_gpu.mojo  # GPU vs CPU
+./tools/mojo.sh run bench/bench_gpu.mojo  # vanity: GPU vs CPU
+./tools/mojo.sh run bench/bench_pinning.mojo   # QSB pinning: GPU vs CPU
+./tools/mojo.sh run examples/qsb_pinning.mojo -- --gpu --level 3
+cd examples/node && npm install && node verify_pinning.js ../../qsb_pinning.json
 BITCOIN_SKIP_GPU=1 ./run_tests.sh         # skip the kernel test
 ./tools/check_format.sh                   # mojo format, as a check
 ./tools/check_warnings.sh                 # compiler warnings as errors
@@ -90,7 +95,11 @@ src/bitcoin/
   bip32.mojo        master key, CKDpriv, path parsing, xprv/xpub
   vanity.mojo       ChainKey, VanityTarget, the CPU search
   vanity_gpu.mojo   the fused kernel and its host driver
-  gpu_scalar.mojo   scalar add mod n in 32-bit limbs, for the kernel
+  gpu_scalar.mojo   scalar arithmetic in 32-bit limbs, for the kernels
+  sighash.mojo      legacy SIGHASH_ALL and the midstate shortcut
+  der.mojo          the hash-to-signature predicate, and its graduated form
+  pinning.mojo      QSB transaction pinning, CPU
+  pinning_gpu.mojo  the pinning kernel
   scrub.mojo        volatile wipes
 tools/gen_vectors.py      an independent pure-Python reference
 tests/vectors/            what it emits, committed
@@ -214,6 +223,93 @@ here. The benchmark re-measures it and flags any block size whose hit count
 disagrees, since a size Metal declines to run reports zero hits rather than an
 error.
 
+## QSB transaction pinning
+
+Phase one of [Quantum-Safe Bitcoin][qsb] (Levy, 2026), the scheme behind the
+first quantum-safe Bitcoin spend. Only the pinning search is here; the digest
+rounds and transaction assembly are not — see "Not implemented".
+
+[qsb]: https://github.com/avihu28/Quantum-Safe-Bitcoin-Transactions
+
+**The idea.** The locking script hardcodes a signature `(r, s)`. Because it is
+fixed, the public key that satisfies `OP_CHECKSIG` is not chosen by the spender
+but *determined* by the transaction's sighash, through ordinary ECDSA
+recovery — no secret involved. The script then takes `OP_RIPEMD160` of that key
+and requires the 20 bytes to parse as a DER signature, which happens with
+probability 2^-46.4. Changing the transaction changes the key, changes the
+hash, and breaks the puzzle. A quantum adversary who recovers the private key
+with Shor still has to redo a RIPEMD-160 pre-image search to redirect the
+funds.
+
+**Why a candidate is cheap.** Recovery is normally a two-point `ecmult`, but
+with `(r, s)` fixed it collapses to
+
+    Q = r^-1 (sR - zG) = A - z*B,   A = (r^-1 s) R,   B = r^-1 G
+
+so a candidate is one fixed-base multiplication plus one addition.
+
+**Two keys per sighash.** ECDSA recovery gives a key for `R` and one for `-R`,
+and both satisfy `OP_CHECKSIG` — verification compares only the x-coordinate,
+which they share. So each sighash yields two puzzle strings for one
+multiplication: `Q0 = A - T` and `Q1 = -A - T`. Every rate in
+`bench/bench_pinning.mojo` is per *candidate*; the puzzle-evaluation rate,
+which is what 2^46.4 counts, is twice that.
+
+**The CPU and GPU do different arithmetic on purpose.** The CPU multiplies
+`r^-1 * z` as scalars and uses the generator comb; the GPU walks a comb built
+over `B` and never multiplies two scalars at all. Two implementations sharing
+an algorithm agree when both are wrong. This also means the kernel needs no
+`mulmod` — the routine whose carry propagation the reference CUDA
+implementation had to fix after it produced false positives.
+
+**The midstate is what makes it affordable.** The QSB script is ~5 KB, so
+hashing the whole sighash preimage per candidate would be ~80 SHA-256 blocks.
+`SighashPlan` advances the state over the fixed prefix once and each candidate
+absorbs only the ~96-byte tail: 2 blocks, plus 1 for the outer hash.
+
+### Testing something that takes 2^46 work
+
+Nothing in the test suite searches for a real solution. Four separate ideas:
+
+1. **The predicate is cheap to invert.** There are exactly twelve valid DER
+   shapes for 20 bytes, `(rlen, slen)` from `(1, 12)` to `(12, 1)`. So every
+   accepting input is *constructed*, and rejecting ones are made by mutating
+   one byte. Full coverage of both branches in milliseconds.
+2. **Difficulty is a parameter.** `PuzzleMode.LEADING_ZEROS` runs the whole
+   pipeline — sighash, recovery, RIPEMD-160 — against a predicate whose cost is
+   a knob, so the search machinery gets exercised end to end in under a second.
+3. **`PuzzleMode.DER_PARTIAL` is a genuine prefix of the real test.** The full
+   2^-46.4 predicate decomposes into near-independent structural checks, and
+   `der_partial(b, 7)` is `is_valid_der(b)` exactly. `test_der.mojo` proves the
+   levels are monotonic on random input, so a level-4 solve pins down the same
+   bytes a mainnet solve does, for 2^18 less work.
+4. **Every step has an independent oracle.** `tests/vectors/pinning.txt` comes
+   from the pure-Python reference in `gen_vectors.py`, and
+   `examples/node/verify_pinning.js` re-checks a solve with bitcoinjs-lib and
+   @noble/curves — a third implementation, in another language.
+
+That last one has already earned its keep: the example's filler byte was 0xab,
+which is `OP_CODESEPARATOR`. The legacy sighash strips it from the scriptCode,
+so bitcoinjs disagreed with a scriptCode that Mojo and Python both hashed
+verbatim. The filler is `0x51` now, and `sighash.mojo` documents that it hashes
+the scriptCode as given.
+
+### Measured
+
+M5 Pro, `bench/bench_pinning.mojo`, 5 KB scriptCode:
+
+| | candidates/s | puzzle evals/s |
+|---|---:|---:|
+| one CPU core | 117 k | 235 k |
+| GPU | 1.03 M | 2.07 M |
+
+8.9x, and a full 2^46.4 pinning solve would be ~540 days here against a
+reported 4.7 days on one RTX PRO 6000. Real solves produced on this machine:
+level 3 (2^-24) in 3.0 s, level 4 (2^-28.4) in 334 s, both verified by
+`examples/node/verify_pinning.js`. Some of that gap is hardware and some
+is the table: the reference uses 16 chunks of 65536 points (16 additions per
+multiplication) where our comb uses 64 of 16.
+
 ## Mojo specifics
 
 Beyond what the dependency's CLAUDE.md already lists:
@@ -233,6 +329,14 @@ Beyond what the dependency's CLAUDE.md already lists:
 - Shifts want matching types: `x >> UInt32(i)`, not `x >> i`.
 - `external_call` is in `std.ffi`, not `std.sys.ffi`.
 - `argv()` is in `std.sys`, and includes the `--` separator.
+- **A `var` parameter mutated in place can miscompile.** `reduce_once` in
+  `gpu_scalar.mojo` was written as `def f(var d: Limbs)` mutating `d` and
+  returning `d^`. It gave correct answers in a standalone program and *garbage*
+  when called from a test running under `TestSuite` — same input, same code,
+  `geq_order` reporting True and the subtraction then producing nonsense. The
+  borrowed-parameter-plus-local-copy shape that `add_mod_order` uses is fine in
+  both contexts, so that is the shape to use. Not reduced to a minimal repro,
+  so it is written up here rather than filed.
 - `where` is a local variable name the **compiler accepts and `mojo format`
   refuses to parse** — `error: cannot format ...: Cannot parse`, pointing at
   the declaration. The reserved-word list the dependency documents (`fn`,
@@ -265,6 +369,20 @@ data, exactly as the dependency's is.
 Taproot / P2TR (needs x-only keys and BIP-341 tweaking, which the dependency
 does not expose), CKDpub and watch-only derivation, non-English wordlists,
 transaction building or signing.
+
+Of QSB, only phase one. A complete spend also needs:
+
+* **the two digest rounds** — subset selection over ~150 dummy signatures,
+  where `FindAndDelete` changes the scriptCode per candidate. That breaks the
+  midstate optimisation completely, since the *fixed* part of the sighash is no
+  longer fixed, so it needs a different inner loop rather than a parameter
+  change to this one;
+* **HORS one-time signatures** and the hash commitments they reveal;
+* **a script generator** fitting ~150 signatures, ~150 commitments and two
+  rounds of verification logic into 10,000 bytes and 201 non-push opcodes;
+* **transaction assembly** and a consensus-level verifier.
+
+None of that is GPU work, and all of it is a project in its own right.
 
 Wanted, in rough order of value:
 

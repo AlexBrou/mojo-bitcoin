@@ -6,3 +6,5 @@ build/
 *.mojopkg
 __pycache__/
 .DS_Store
+node_modules/
+qsb_pinning*.json
