@@ -30,9 +30,14 @@ if [ "${1:-}" != "-f" ] && [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$WANT" ]; t
 fi
 
 mkdir -p .deps
-echo "building .deps/sha256.mojopkg"
-pixi run mojo precompile "$SHA/src/sha256" -o .deps/sha256.mojopkg -I "$SHA/src"
-echo "building .deps/secp256k1.mojopkg"
-pixi run mojo precompile "$SRC/src/secp256k1" -o .deps/secp256k1.mojopkg \
+# The package extension is .mojoc on the nightly toolchain (mojo >= 1.1.0.dev);
+# the older stable 1.0.0 wrote .mojopkg. Imports resolve by module name through
+# `-I .deps`, so the extension is invisible to everything downstream. Clear any
+# stale .mojopkg so a switch back and forth cannot leave two copies on the path.
+rm -f .deps/*.mojopkg
+echo "building .deps/sha256.mojoc"
+pixi run mojo precompile "$SHA/src/sha256" -o .deps/sha256.mojoc -I "$SHA/src"
+echo "building .deps/secp256k1.mojoc"
+pixi run mojo precompile "$SRC/src/secp256k1" -o .deps/secp256k1.mojoc \
     -I "$SRC/src" -I "$SHA/src"
 echo "$WANT" > "$STAMP"

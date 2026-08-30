@@ -1,6 +1,6 @@
 [workspace]
 authors = ["alexbrou <alexandrepilarbrou@gmail.com>"]
-channels = ["https://conda.modular.com/max", "conda-forge"]
+channels = ["https://conda.modular.com/max-nightly", "conda-forge"]
 name = "mojo-bitcoin"
 platforms = ["osx-arm64", "linux-aarch64", "linux-64"]
 version = "0.1.0"
@@ -12,5 +12,9 @@ vanity = "./tools/mojo.sh run examples/vanity.mojo"
 bench = "./tools/mojo.sh run bench/bench.mojo"
 
 [dependencies]
-mojo = ">=1.0.0,<2"
-max = ">=26.5.0,<27"
+# Mojo went open source in Sept 2025; the standalone `mojo` conda package was
+# frozen at 25.6.0.dev2025090305 and the live toolchain now ships inside `max`
+# (max -> max-core -> mojo-compiler). This tracks the nightly channel so the
+# NVIDIA GPU backend is available (the M5 build targeted Metal on stable 1.0.0).
+# Pinned exactly so the .mojopkg build artifacts stay reproducible.
+max = "==26.6.0.dev2026083005"

@@ -63,8 +63,24 @@ body() {
     ' "$OUT/probe.s"
 }
 
-naive=$(body 'probe::naive_wipe()' | grep -cE '^\s*(str|stp|stur)' || true)
-vol=$(body 'probe::volatile_wipe()' | grep -cE '^\s*(str|stp|stur)' || true)
+# Count store-to-memory instructions, on either architecture. On arm64 (Apple)
+# a wipe is `str`/`stp`/`stur`; on x86-64 (Linux) it is a `mov` whose final
+# operand is a memory reference, e.g. `movq $0, -32(%rsp)`. Matching the mov by
+# "last operand is `(%...)`" is what distinguishes a store from a load in AT&T
+# syntax, and keeps loads (`movq -32(%rsp), %rax`) from being miscounted.
+count_stores() {
+    body "$1" | awk '
+        /^[[:space:]]*(str|stp|stur)[[:space:]]/ { c++; next }
+        /^[[:space:]]*mov/ {
+            n = split($0, parts, ",")
+            if (n > 1 && parts[n] ~ /\(%/) c++
+        }
+        END { print c + 0 }
+    '
+}
+
+naive=$(count_stores 'probe::naive_wipe()')
+vol=$(count_stores 'probe::volatile_wipe()')
 
 echo "  naive wipe   : $naive store instructions (expected 0 - deleted by the optimizer)"
 echo "  scrub_u64    : $vol store instructions (expected 4 - one per value)"

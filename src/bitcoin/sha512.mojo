@@ -39,8 +39,9 @@ def compress(mut state: State, block: Block):
     variables out of registers and measures several times slower.
 
     The load is a bulk read plus an explicit `byte_swap` rather than
-    `from_bytes[big_endian=True]`, because that flag is silently ignored when
-    this compiles for Metal.
+    `from_bytes[big_endian=True]`, because that flag is silently ignored on the
+    Metal backend. The explicit swap is correct on any backend, so this same
+    code runs unchanged on NVIDIA/PTX.
     """
     var wv = byte_swap(SIMD[DType.uint64, 16].from_bytes(block))
     var w = Array[UInt64, 16](uninitialized=True)

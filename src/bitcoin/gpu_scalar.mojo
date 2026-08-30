@@ -7,8 +7,8 @@ more than that: it derives each child key itself, which means
 
 So this is the missing piece, written to the same rules as `gpu32.mojo`: eight
 32-bit limbs, least significant first, matching `ScalarBits.d` so the result
-can be handed straight to `mul_gen`. No 128-bit arithmetic — Metal rejects it —
-and no heap.
+can be handed straight to `mul_gen`. No 128-bit arithmetic — Metal rejects it,
+and it is the portable choice for any GPU backend — and no heap.
 
 Everything here is checked on the CPU against the dependency's `Scalar` in
 `tests/test_gpu_scalar.mojo`, so a wrong answer from the kernel can never be
@@ -135,8 +135,8 @@ def add_mod_order(a: Limbs, b: Limbs) -> Limbs:
     """`(a + b) mod n`, for `a` and `b` already below `n`.
 
     The sum is under `2n`, which is under `2^257`, so one conditional
-    subtraction is enough. UInt64 carries are fine on Metal — it is 128-bit
-    integers that the backend rejects, not 64-bit ones.
+    subtraction is enough. UInt64 carries are fine on the GPU — it is 128-bit
+    integers that the Metal backend rejects, not 64-bit ones.
     """
     var sum = Limbs(uninitialized=True)
     var carry: UInt64 = 0

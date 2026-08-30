@@ -234,11 +234,16 @@ struct GpuPinning(Movable):
     def _self_test(mut self, ctx: Secp256k1, puz: PinningPuzzle) raises:
         """Known-answer check that the kernel ran and agrees with the CPU.
 
-        Metal skips a launch it cannot host and leaves the buffer zeroed, and
-        for this search zero hits is the ordinary outcome — so a kernel that
-        never ran looks exactly like a search in progress. The test therefore
-        uses an easy predicate, where hits are common, and requires the GPU's
-        flags to match the CPU's decision on every one of 4096 candidates.
+        A zeroed output buffer is the ordinary outcome of this search (zero
+        hits), so a kernel that never ran, or ran but computed only zeros, looks
+        exactly like a search in progress. Both happen backend-specifically:
+        Metal skips a launch it cannot host and leaves the buffer zeroed; and
+        the NVIDIA (PTX) backend miscompiles this arithmetic at -O1 and above,
+        so every candidate evaluates to zero (build the GPU path at -O0 — see
+        MOJO_ISSUE_gpu_sighash.md and MOJO_ISSUE_gpu_fieldmul.md). The test
+        therefore uses an easy predicate,
+        where hits are common, and requires the GPU's flags to match the CPU's
+        decision on every one of 4096 candidates.
         """
         var sc = List[UInt8](length=300, fill=0x51)
         var outs = List[UInt8]()
@@ -263,11 +268,12 @@ struct GpuPinning(Movable):
             raise Error(
                 "GPU self-test failed: the kernel flagged nothing out of "
                 + String(n)
-                + " candidates at an easy target. The launch configuration"
-                " (block_size="
+                + " candidates at an easy target. Two known causes: a launch"
+                " configuration (block_size="
                 + String(self.block_size)
-                + ") is probably too large for this device, in which case"
-                " Metal skipped the kernel and left the output zeroed."
+                + ") too large for the device, which some backends skip"
+                " silently; or the NVIDIA/PTX optimizer bug that zeros this"
+                " arithmetic at -O1 and above — build the GPU path at -O0."
             )
 
         var cpu_hits = count_hits_cpu(

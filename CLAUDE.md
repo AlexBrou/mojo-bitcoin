@@ -360,6 +360,24 @@ Beyond what the dependency's CLAUDE.md already lists:
   The workaround — borrow the parameter and mutate a local copy, which is what
   `add_mod_order` always did — is in place and costs nothing. It can be
   reverted once this project's toolchain moves past 1.0.0.
+- **The GPU has its own version of that bug, and it is not fixed.** The
+  NVIDIA/PTX backend miscompiles device code at `-O1` and above (the default is
+  `-O3`), zeroing an `Array`/aggregate passed by value across a call boundary —
+  the same family as the CPU `modular#6759`. On the RTX 3070 the 32-bit-limb
+  field multiply (`_reduce512`) is wrong on the nightly at `-O3` (a regression;
+  fine on stable `-O3`), and the SHA-256 sighash (`sighash_from_plan`, whose
+  `tail` is an `Array[UInt8, 192]` by value) is wrong at `-O3` on **both** stable
+  and nightly. Everything is correct at `-O0`, on the CPU, and on Metal — which
+  is why it was never seen until the code first ran on CUDA. One report and one
+  repro per instance: `MOJO_ISSUE_gpu_fieldmul.md` +
+  `tools/mojo_gpu_fieldmul_bug_repro.mojo`, and `MOJO_ISSUE_gpu_sighash.md` +
+  `tools/mojo_gpu_sighash_bug_repro.mojo`.
+  Practical consequence: the GPU kernels only compute correctly on NVIDIA at
+  `-O0`, where they are ~10,000x too slow to benchmark. See `NEXT.md`.
+- **Package extension is `.mojoc` on nightly, `.mojopkg` on stable 1.0.0.** The
+  nightly (mojo ≥ 1.1.0.dev) renamed the `mojo precompile` output; imports
+  resolve by module name through `-I .deps` regardless, so only `build_deps.sh`
+  cares. It writes `.mojoc` and clears any stale `.mojopkg`.
 - `where` is a local variable name the **compiler accepts and `mojo format`
   refuses to parse** — `error: cannot format ...: Cannot parse`, pointing at
   the declaration. The reserved-word list the dependency documents (`fn`,

@@ -6,6 +6,48 @@ rewritten rather than appended to as things land.
 
 Everything below was measured on an **Apple M5 Pro**, Mojo **1.0.0 stable**.
 
+## NVIDIA / CUDA port (2026-08-30) — blocked by a Mojo GPU compiler bug
+
+Run on an **RTX 3070** (Linux, driver 595.71.05, CUDA 13.2) for the first time;
+everything else here was Metal-only. Two results:
+
+**The Mojo GPU code is CUDA-portable with zero source changes.** Same kernels,
+same GPU-safe subset (written for Metal), correct arithmetic on CUDA. The only
+non-source changes: pixi channel → `max-nightly`, and `.mojopkg` → `.mojoc` (the
+nightly renamed the precompiled-package extension; `tools/build_deps.sh`
+updated). At **`-O0` the whole pinning pipeline is correct** on the RTX 3070 —
+the self-test passes and CPU/GPU hit counts agree.
+
+**But both current Mojo compilers miscompile the GPU code at the default `-O3`.**
+A PTX-backend optimizer bug: correct at `-O0`, correct on the CPU, correct on
+Metal at `-O3`. Two independent, reproduced instances, one report each:
+
+| stage | mechanism | nightly -O3 | stable -O3 | any -O0 | report |
+|---|---|:--:|:--:|:--:|---|
+| field multiply | `_reduce512`, `Array[16]` | wrong | ok | ok | [fieldmul](MOJO_ISSUE_gpu_fieldmul.md) |
+| SHA-256 sighash | `sighash_from_plan`, `Array[192]` tail by value | wrong | wrong | ok | [sighash](MOJO_ISSUE_gpu_sighash.md) |
+
+The field-multiply break is a **nightly regression**; the sighash break is
+**long-standing** (stable too). Both zero an aggregate passed **by value across a
+call boundary** — the GPU cousin of the CPU `modular#6759` this project already
+documents for the CPU. Repros:
+[`tools/mojo_gpu_fieldmul_bug_repro.mojo`](tools/mojo_gpu_fieldmul_bug_repro.mojo)
+(self-contained) and
+[`tools/mojo_gpu_sighash_bug_repro.mojo`](tools/mojo_gpu_sighash_bug_repro.mojo).
+
+**Benchmark: blocked.** `-O3` is miscompiled; `-O0` is correct but the
+unoptimized kernel runs at ~100 candidates/s — *slower* than the `-O0` CPU
+(4.8 k/s) and ~10,000× under the reference's full-opt CUDA (RTX 4070 SUPER
+88 M/s). No meaningful GPU-vs-CUDA number is possible until the compiler is
+fixed. Ways forward: wait for the fix, or work around each miscompiled call site
+in source — plausible on **stable**, where only the sighash breaks at `-O3`
+(pass the tail by pointer / drop the by-value `Array` param), though it may be
+whack-a-mole if other stages break too.
+
+Why Metal never saw it: its backend lacks the bug, and these kernels had never
+been built for NVIDIA — the Metal self-tests pass at `-O3`, so nothing flagged
+it until the first CUDA run.
+
 ## What works
 
 | | |

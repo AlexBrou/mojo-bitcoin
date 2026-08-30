@@ -17,10 +17,12 @@ Three things make the fused form affordable:
   compressions instead of a full HMAC's four.
 * **The message is one block.** 33 bytes of parent public key plus a 4-byte
   index is 37 bytes, which pads into a single SHA-512 block.
-* **Everything downstream already compiles for Metal.** `sha512.mojo`,
+* **Everything downstream already compiles for the GPU.** `sha512.mojo`,
   `ripemd160.mojo` and `addrfast.mojo` were written to the GPU-safe rules —
   no intrinsics, no heap, nothing 128-bit — precisely so this file could reuse
-  them rather than reimplement them.
+  them rather than reimplement them. Those rules were set for Apple's Metal
+  compiler, but turn out to be exactly what the NVIDIA/PTX backend wants too:
+  the same source runs on both, no changes.
 
 The one thing the host cannot avoid paying for is the inversion. Kernels in the
 dependency deliberately never invert: they emit Jacobian points and let the
@@ -297,16 +299,20 @@ struct GpuVanity(Movable):
         return self.dev.name()
 
     def _self_test(mut self, ctx: Secp256k1) raises:
-        """Known-answer check that the kernel actually ran.
+        """Known-answer check that the kernel actually ran and was correct.
 
+        A zeroed output buffer is indistinguishable from "no address matched",
+        which is the expected result almost every time — so a kernel that never
+        ran, or ran but computed only zeros, looks exactly like a search that
+        found nothing. Two backend-specific failure modes both produce that:
         Metal silently skips a launch whose configuration is too large for the
-        device, leaving the output buffer zeroed. For this kernel a zeroed
-        output is indistinguishable from "no address matched", which is the
-        expected result almost every time — so without this, a kernel that
-        never runs looks exactly like a search that found nothing.
+        device, leaving the buffer zeroed rather than raising; and the NVIDIA
+        (PTX) backend miscompiles this arithmetic at -O1 and above, so every
+        field multiply returns zero (build the GPU path at -O0 — see the note
+        in NEXT.md / MOJO_ISSUE_gpu_fieldmul.md). This check rules both out.
 
-        The check derives a real chain key, computes index 7's address on the
-        CPU, and requires the kernel to flag precisely that index.
+        It derives a real chain key, computes index 7's address on the CPU, and
+        requires the kernel to flag precisely that index.
         """
         var seed = List[UInt8](length=32, fill=0x2A)
         var master = ExtendedPrivkey.from_seed(seed)
@@ -330,10 +336,12 @@ struct GpuVanity(Movable):
         if count == 0:
             raise Error(
                 "GPU self-test failed: the kernel flagged nothing, when index 7"
-                " must match. The launch configuration (block_size="
+                " must match — it did not run, or ran but wrote only zeros. Two"
+                " known causes: a launch configuration (block_size="
                 + String(self.block_size)
-                + ") is probably too large for this device, in which case Metal"
-                " skipped the kernel and left the output zeroed."
+                + ") too large for the device, which some backends skip"
+                " silently; or the NVIDIA/PTX optimizer bug that zeros this"
+                " arithmetic at -O1 and above — build the GPU path at -O0."
             )
         if found != 7 or count != 1:
             raise Error(
