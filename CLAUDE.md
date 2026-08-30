@@ -365,13 +365,19 @@ Beyond what the dependency's CLAUDE.md already lists:
   `-O3`), zeroing an `Array`/aggregate passed by value across a call boundary —
   the same family as the CPU `modular#6759`. On the RTX 3070 the 32-bit-limb
   field multiply (`_reduce512`) is wrong on the nightly at `-O3` (a regression;
-  fine on stable `-O3`), and the SHA-256 sighash (`sighash_from_plan`, whose
-  `tail` is an `Array[UInt8, 192]` by value) is wrong at `-O3` on **both** stable
-  and nightly. Everything is correct at `-O0`, on the CPU, and on Metal — which
+  fine on stable `-O3`), and the SHA-256 sighash (`sighash_from_plan`) is
+  wrong at `-O3` on **both** stable and nightly. The by-value `Array[UInt8, 192]`
+  tail is *not* the trigger, despite the resemblance: removing that parameter
+  keeps the bug, while making SHA-256's `compress` `@always_inline` removes it.
+  `MOJO_ISSUE_gpu_sighash.md` has the measured matrix of what the trigger needs. Everything is correct at `-O0`, on the CPU, and on Metal — which
   is why it was never seen until the code first ran on CUDA. One report and one
   repro per instance: `MOJO_ISSUE_gpu_fieldmul.md` +
   `tools/mojo_gpu_fieldmul_bug_repro.mojo`, and `MOJO_ISSUE_gpu_sighash.md` +
-  `tools/mojo_gpu_sighash_bug_repro.mojo`.
+  `tools/mojo_gpu_sighash_bug_repro.mojo`. Both repros are self-contained —
+  `std` and `max.gpu.host` only, so `mojo run` needs no `-I` and neither one
+  depends on this project or its submodules. The sighash one carries its own
+  copy of the SHA-256 for that reason: a toy compression function in the same
+  wrapper does not trigger the miscompile, so the hash cannot be stubbed out.
   Practical consequence: the GPU kernels only compute correctly on NVIDIA at
   `-O0`, where they are ~10,000x too slow to benchmark. See `NEXT.md`.
 - **Package extension is `.mojoc` on nightly, `.mojopkg` on stable 1.0.0.** The

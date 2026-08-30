@@ -27,15 +27,22 @@ Metal at `-O3`. Two independent, reproduced instances, one report each:
 | stage | mechanism | nightly -O3 | stable -O3 | any -O0 | report |
 |---|---|:--:|:--:|:--:|---|
 | field multiply | `_reduce512`, `Array[16]` | wrong | ok | ok | [fieldmul](MOJO_ISSUE_gpu_fieldmul.md) |
-| SHA-256 sighash | `sighash_from_plan`, `Array[192]` tail by value | wrong | wrong | ok | [sighash](MOJO_ISSUE_gpu_sighash.md) |
+| SHA-256 sighash | `sighash_from_plan`, the out-of-line `compress` call | wrong | wrong | ok | [sighash](MOJO_ISSUE_gpu_sighash.md) |
 
 The field-multiply break is a **nightly regression**; the sighash break is
-**long-standing** (stable too). Both zero an aggregate passed **by value across a
-call boundary** — the GPU cousin of the CPU `modular#6759` this project already
-documents for the CPU. Repros:
+**long-standing** (stable too). Both vanish at `-O0` — the family of the CPU
+`modular#6759` this project already documents. They are not the same shape,
+though: the field multiply comes back
+*zeroed*, while the sighash comes back deterministically wrong and
+thread-dependent, and its trigger is not the by-value aggregate parameter it
+first looked like (see the report). A lead worth trying before waiting on a
+compiler fix: `@always_inline` on the dependency's SHA-256 `compress` removes
+the sighash miscompile in the reproducer. Repros:
 [`tools/mojo_gpu_fieldmul_bug_repro.mojo`](tools/mojo_gpu_fieldmul_bug_repro.mojo)
-(self-contained) and
-[`tools/mojo_gpu_sighash_bug_repro.mojo`](tools/mojo_gpu_sighash_bug_repro.mojo).
+and
+[`tools/mojo_gpu_sighash_bug_repro.mojo`](tools/mojo_gpu_sighash_bug_repro.mojo),
+both self-contained: `std` and `max.gpu.host` only, no include path, so either
+runs from a bare `mojo run`.
 
 **Benchmark: blocked.** `-O3` is miscompiled; `-O0` is correct but the
 unoptimized kernel runs at ~100 candidates/s — *slower* than the `-O0` CPU
