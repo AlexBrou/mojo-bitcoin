@@ -1,10 +1,12 @@
 # Where to pick this up
 
-State as of **2026-08-30**. CLAUDE.md is the durable reference for how things
+State as of **2026-08-30**, after the first CUDA bring-up. CLAUDE.md is the durable reference for how things
 work; this file is what a session needs to know to carry on, and should be
 rewritten rather than appended to as things land.
 
-Everything below was measured on an **Apple M5 Pro**, Mojo **1.0.0 stable**.
+Numbers below were measured on an **Apple M5 Pro** (Metal). The project has
+since moved to the **nightly** toolchain so the NVIDIA backend is available;
+see "Environment".
 
 ## NVIDIA / CUDA port (2026-08-30) — blocked by a Mojo GPU compiler bug
 
@@ -47,6 +49,35 @@ whack-a-mole if other stages break too.
 Why Metal never saw it: its backend lacks the bug, and these kernels had never
 been built for NVIDIA — the Metal self-tests pass at `-O3`, so nothing flagged
 it until the first CUDA run.
+
+### Metal cross-check (verified 2026-08-30)
+
+"Correct on Metal" above was an inference from the project's tests passing. It
+has now been checked directly, with the filed reproducers themselves:
+
+* both reproducers, **unmodified**, on an Apple M5 Pro at `-O0`, `-O1`, `-O2`
+  and `-O3`, on **both** toolchains (`1.0.0` and `1.1.0.dev2026083005`) — all
+  pass. The sighash one returns 160 distinct byte values matching the host, so
+  it is a real agreement and not a kernel that silently failed to launch;
+* `tools/mojo_gpu_fieldmul_stress.mojo`, added for this — 65,536 random operand
+  pairs, one product per thread, every result against the host `FeGpu`. Zero
+  mismatches and **zero all-zero results**, which is the PTX failure signature;
+* the full suite on Metal with the nightly toolchain: **115 tests, all passing**
+  at the default `-O3`, including the 14 GPU tests that run both operations
+  about a million times per launch.
+
+So both bugs sit in the PTX backend rather than in a target-independent pass.
+Recorded in the "Backend scope" section of each report, which is the useful
+thing for whoever picks them up upstream.
+
+Caveat worth keeping: a negative on a second backend is weaker evidence than a
+positive. Both reproducers were minimized against PTX's optimizer, and the
+sighash one is explicitly sensitive to the hash's exact compiled structure, so
+Metal declining to trip on them does not prove its pipeline is free of the same
+class of bug.
+
+**Do not apply the `-O0` workaround on Metal** — it would cost most of the GPU
+speed for nothing.
 
 ## What works
 
@@ -130,11 +161,15 @@ A level-5 solve is ~12 hours. Right now a run that is interrupted starts from
 index zero. The search is already a pure function of the candidate index, so
 this is bookkeeping: persist `(start, examined)` and reload it.
 
-### 5. Revert the optimizer workaround, once off Mojo 1.0.0
+### 5. Leave the CPU optimizer workaround alone
 
-`gpu_scalar.reduce_once` takes its argument borrowed and copies, to dodge a
-1.0.0 miscompilation (see CLAUDE.md and `tools/mojo_optimizer_bug_repro.mojo`).
-Fixed upstream; the workaround costs nothing, so this is tidiness only.
+`gpu_scalar.reduce_once` takes its argument borrowed and copies, to dodge a CPU
+miscompilation on stable 1.0.0 (CLAUDE.md, `tools/mojo_optimizer_bug_repro.mojo`).
+The project is now on a nightly where that is fixed, so this *could* be
+reverted — but it costs nothing, and reverting would silently reintroduce the
+bug for anyone who pins back to stable 1.0.0, which is still the right
+toolchain for a Metal-only machine. Keep it. Listed here only so the next
+session does not rediscover it and "clean it up".
 
 ## Not started, and each a project
 
@@ -146,8 +181,16 @@ non-push opcodes, and **transaction assembly**. None of it is GPU work.
 
 ## Environment, for a clean start
 
-* **Stable compiler on purpose.** `pixi.toml` uses `conda.modular.com/max`,
-  which resolves to Mojo 1.0.0. Nothing here needs a nightly.
+* **Nightly toolchain, pinned exactly.** `pixi.toml` tracks
+  `conda.modular.com/max-nightly` at `max ==26.6.0.dev2026083005`
+  (Mojo 1.1.0.dev2026083005). The move off stable 1.0.0 was to get the NVIDIA
+  GPU backend. Two consequences:
+  * precompiled packages are `.mojoc`, not `.mojopkg` — `tools/build_deps.sh`
+    handles it and clears stale files of the other extension;
+  * `max` does not pull in **mblack**, which the old standalone `mojo` package
+    did, so `mojo format` and `tools/check_format.sh` fail with "unable to
+    resolve Mojo formatter in PATH" until it is asked for explicitly.
+    `pixi.toml` now does.
 * **GPU work needs the Metal Toolchain**, which is a separate Xcode component:
   `xcodebuild -downloadComponent MetalToolchain`. Without it every kernel fails
   with "Metal Compiler failed to compile metallib" and the error points at the
@@ -159,6 +202,11 @@ non-push opcodes, and **transaction assembly**. None of it is GPU work.
 * **Long GPU runs**: use `caffeinate -i`. A sleep mid-run cost one level-4
   attempt.
 * `TestSuite` prints **milliseconds**. `Summary [ 2071 ]` is 2 seconds.
+* **Switching back to stable 1.0.0** (for a Metal-only machine) means reverting
+  the channel and the `max`/`mblack` pins in `pixi.toml`, and re-running
+  `./tools/build_deps.sh` — it clears the other extension's packages itself.
+  Everything in the source is backend- and version-agnostic; only the packaging
+  differs.
 
 ## Open questions
 

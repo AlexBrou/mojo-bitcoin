@@ -11,16 +11,21 @@ the GPU at `-O3`** — so this is a **regression** introduced in the nightly.
 * **Reproduces:** Mojo `1.1.0.dev2026083005` (`ffc874b9`) / `max 26.6.0.dev2026083005`
 * **Does NOT reproduce:** Mojo `1.0.0` (`ed45d567`) / `max 26.5.0`
 * NVIDIA GeForce RTX 3070, driver `595.71.05`, CUDA 13.2, Linux x86_64
+* **Does NOT reproduce:** Apple M5 Pro / Metal, macOS, on *either* toolchain
+  (`1.0.0` and `1.1.0.dev2026083005`) at every optimization level
 
 ## Behavior
 
-| backend | -O0 | -O1 | -O3 (default) |
-|---|:--:|:--:|:--:|
-| CPU | ok | ok | ok |
-| NVIDIA/PTX, 1.1.0.dev2026083005 | **ok** | **wrong** | **wrong** |
-| NVIDIA/PTX, 1.0.0 | ok | ok | **ok** |
+| backend | -O0 | -O1 | -O2 | -O3 (default) |
+|---|:--:|:--:|:--:|:--:|
+| CPU | ok | ok | ok | ok |
+| **NVIDIA/PTX, 1.1.0.dev2026083005** | **ok** | **wrong** | n/m | **wrong** |
+| NVIDIA/PTX, 1.0.0 | ok | ok | n/m | ok |
+| Apple/Metal, 1.1.0.dev2026083005 | ok | ok | ok | ok |
+| Apple/Metal, 1.0.0 | ok | n/m | n/m | ok |
 
-(`-O2` not measured separately.)
+**The bug is specific to the NVIDIA/PTX backend.** The Metal rows are the same
+reproducer, unmodified, on an Apple M5 Pro — see "Backend scope" below.
 
 ## Reproducer
 
@@ -194,6 +199,26 @@ i= 2  got= 0  expect= 12
 i= 3  got= 0  expect= 15
 MISCOMPILED: 4 of 4 wrong (rebuild at -O0)
 ```
+
+## Backend scope
+
+The reproducer above does **not** miscompile on the Apple/Metal backend, at any
+optimization level, on either toolchain. Checked on an Apple M5 Pro:
+
+* this file's reproducer verbatim, `-O0` / `-O1` / `-O2` / `-O3`, on
+  `1.1.0.dev2026083005` (the same nightly that fails on PTX) and on `1.0.0`;
+* a wider stress of the same multiply — 65,536 random operand pairs, one
+  product per thread, every result compared against the identical `FeGpu` code
+  run on the host. Zero mismatches at `-O0` and `-O3`, and **zero all-zero
+  results**, which is this bug's signature;
+* the project this was found in, whose GPU kernels run this multiply about a
+  million times per launch and cross-check against a CPU implementation — 14
+  GPU tests, all passing at the default `-O3` on Metal.
+
+A negative on a second backend is weaker evidence than a positive: the
+reproducer was minimized against PTX's optimizer, so Metal declining to trip on
+it does not prove Metal's pipeline is free of the same class of bug. But it does
+place this instance in the PTX backend rather than in a target-independent pass.
 
 ## Notes
 

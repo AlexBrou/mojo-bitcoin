@@ -13,14 +13,21 @@ same backend, which is a nightly regression, filed separately).
 * **Reproduces at `-O3`:** Mojo `1.0.0` (`ed45d567`) / `max 26.5.0`
   **and** Mojo `1.1.0.dev2026083005` (`ffc874b9`) / `max 26.6.0.dev2026083005`
 * NVIDIA GeForce RTX 3070, driver `595.71.05`, CUDA 13.2, Linux x86_64
+* **Does NOT reproduce:** Apple M5 Pro / Metal, macOS, on *either* toolchain
+  (`1.0.0` and `1.1.0.dev2026083005`) at every optimization level
 
 ## Behavior
 
-| backend | -O3 (default) | -O0 |
-|---|:--:|:--:|
-| CPU | ok | ok |
-| NVIDIA/PTX, 1.0.0 | **256/256 wrong** | ok |
-| NVIDIA/PTX, 1.1.0.dev2026083005 | **256/256 wrong** | ok |
+| backend | -O0 | -O1 | -O2 | -O3 (default) |
+|---|:--:|:--:|:--:|:--:|
+| CPU | ok | ok | ok | ok |
+| **NVIDIA/PTX, 1.0.0** | ok | n/m | n/m | **256/256 wrong** |
+| **NVIDIA/PTX, 1.1.0.dev2026083005** | ok | n/m | n/m | **256/256 wrong** |
+| Apple/Metal, 1.1.0.dev2026083005 | ok | ok | ok | ok |
+| Apple/Metal, 1.0.0 | ok | n/m | n/m | ok |
+
+**The bug is specific to the NVIDIA/PTX backend.** The Metal rows are the same
+reproducer, unmodified, on an Apple M5 Pro — see "Backend scope" below.
 
 ## Reproducer
 
@@ -128,6 +135,30 @@ def main() raises:
     else:
         print("OK")
 ```
+
+## Backend scope
+
+The reproducer above does **not** miscompile on the Apple/Metal backend, at any
+optimization level, on either toolchain. Checked on an Apple M5 Pro:
+
+* this file's reproducer verbatim, `-O0` / `-O1` / `-O2` / `-O3`, on
+  `1.1.0.dev2026083005` and on `1.0.0`, against the same SHA-256 library. The
+  256 device results are non-trivial and varied — 160 distinct byte values —
+  and every one matches the host, so this is a real agreement and not a kernel
+  that silently failed to launch;
+* the project this was found in, whose GPU kernel computes exactly this
+  sighash — SHA-256d resumed from a midstate, tail passed by value — around a
+  million times per launch. Its results are cross-checked against a CPU
+  implementation and, for one solved instance, against bitcoinjs-lib and
+  @noble/curves. 14 GPU tests, all passing at the default `-O3` on Metal.
+
+A negative on a second backend is weaker evidence than a positive: this
+reproducer is explicitly sensitive to the hash's exact compiled structure (see
+"Isolation"), so Metal declining to trip on it does not prove Metal's pipeline
+is free of the same class of bug. But it does place this instance in the PTX
+backend rather than in a target-independent pass — which, given the same
+signature appears in the field-multiply issue on the same backend and in
+modular#6759 on the CPU, is the useful thing to know.
 
 ## Isolation
 

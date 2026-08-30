@@ -18,3 +18,8 @@ bench = "./tools/mojo.sh run bench/bench.mojo"
 # NVIDIA GPU backend is available (the M5 build targeted Metal on stable 1.0.0).
 # Pinned exactly so the .mojopkg build artifacts stay reproducible.
 max = "==26.6.0.dev2026083005"
+# The formatter. The old standalone `mojo` package pulled mblack in as a
+# dependency; `max` does not, so `mojo format` -- and therefore
+# tools/check_format.sh -- fails with "unable to resolve Mojo formatter in PATH"
+# unless it is asked for explicitly. Version-matched to the toolchain.
+mblack = "==26.6.0.dev2026083005"
