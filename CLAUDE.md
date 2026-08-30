@@ -1,7 +1,8 @@
 # CLAUDE.md
 
 Notes for working in this repository. The README is for users of the library;
-this is for whoever is changing it.
+this is for whoever is changing it. `NEXT.md` is the current state of play and
+the backlog — read that first if you are picking the project up.
 
 ## What this is
 
@@ -406,14 +407,12 @@ Of QSB, only phase one. A complete spend also needs:
 
 None of that is GPU work, and all of it is a project in its own right.
 
-Wanted, in rough order of value:
+**The backlog lives in `NEXT.md`**, in measured priority order, with the
+benchmark that justifies each item and notes on how to do it. In short: widen
+the comb to a 16-bit window (4.48x on 53% of the pinning kernel, measured, not
+estimated), then batch the pair of field inversions, then parallelise the CPU
+search so the speedup figures cannot be misread as "GPU versus this machine".
 
-* **Batch inversion in threadgroup memory.** Each kernel thread currently
-  inverts its own `z` by Fermat exponentiation, about 40% on top of `k*G`. A
-  Montgomery trick across the 32 threads of a block would turn 32 inversions
-  into one plus a few multiplies. This is the largest single win left.
-* **Multi-core CPU search**, so the comparison is against a whole CPU rather
-  than one core of it. The current 12.2x is honest but flatters the GPU to
-  anyone who reads it as "GPU versus this machine".
-* **Resumable searches**, so a long run can be stopped and restarted at an
-  index rather than from zero.
+An earlier version of this section called the inversion the largest win left.
+That was wrong: `bench_comb_width.mojo` measured the comb at 4.48x against
+roughly 1.6x for the inversion, on a larger share of the budget.

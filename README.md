@@ -417,6 +417,12 @@ usual trade-off for key generation and address derivation, but do not extend it
 into signing on a machine where someone can measure it. Think hard before
 putting real money behind any of it.
 
+## Contributing
+
+`CLAUDE.md` explains how the internals fit together and which mistakes this
+project has already made. `NEXT.md` is the current backlog, in measured
+priority order.
+
 ## Licence
 
 MIT. The secp256k1 dependency is a derivative work of libsecp256k1 and carries
