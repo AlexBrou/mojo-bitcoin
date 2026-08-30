@@ -37,7 +37,8 @@ though: the field multiply comes back
 thread-dependent, and its trigger is not the by-value aggregate parameter it
 first looked like (see the report). A lead worth trying before waiting on a
 compiler fix: `@always_inline` on the dependency's SHA-256 `compress` removes
-the sighash miscompile in the reproducer. Repros:
+the sighash miscompile in the reproducer. The field-multiply report is filed
+upstream as modular#7027; the sighash one is written up but **not filed yet**. Repros:
 [`tools/mojo_gpu_fieldmul_bug_repro.mojo`](tools/mojo_gpu_fieldmul_bug_repro.mojo)
 and
 [`tools/mojo_gpu_sighash_bug_repro.mojo`](tools/mojo_gpu_sighash_bug_repro.mojo),

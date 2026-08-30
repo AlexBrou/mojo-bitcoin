@@ -513,6 +513,44 @@ established is which constructs the trigger needs — an out-of-line call taking
 an aggregate by value, fed from a stack buffer written through a raw pointer —
 and that removing any one of them fixes it.
 
+## Where in the compiler
+
+Read against the now-open compiler source (`modular/modular`, Apache-2.0), with
+the pass timing report from `mojo build --emit asm -O3 --mlir-timing
+--mlir-timing-display=list`:
+
+* **`-O0` vs `-O1` is a specific pass set.** In
+  `KGEN/lib/Compiler/Pipeline/Pipeline.cpp`, the nested pipeline the inliner
+  runs returns immediately when `optimizationLevel < 1`; at `>= 1` it adds
+  SimplifyCF, SROA, Mem2Reg, Canonicalizer, CSE, HoistTrivialInvariants and
+  StackReuse. That is the whole of what `-O0` buys here.
+* **`StackReuse` is not it.** It elides stack allocations that provably hold the
+  same value as another live one, which would fit the symptom well — but it does
+  not appear in the `-O3` pass timing report for this compilation. What does
+  run: `AutomaticInline`, `InlineParametric`, `ApplyInliner`, `Mem2Reg`, `SROA`,
+  `CSEPass`, `Canonicalizer`, `SCCP`.
+* **The device target uses 32-bit local pointers.** The offload line reads
+  `nvptx64-nvidia-cuda sm_86 [target-abi=shortptr]`, and the device module's
+  datalayout is `...-p5:32:32-...` — allocas are addrspace(5) with 32-bit
+  pointers, which is why the `-O3` PTX addresses one `__local_depot1[480]`
+  through a 32-bit `%SPL`. This is target-specific in the right way to explain
+  a fault the CPU and Metal do not see. `--target-abi` does not override it
+  (the flag applies to the host module; the offload target stays `shortptr`).
+* **The NVPTX backend is stock upstream LLVM.** `MODULE.bazel` pins
+  `llvm-project` at `a033a30d0e9f54da1001efbf276113fe36401c41` and none of the
+  patches in `bazel/public-patches/` touch NVPTX. So if the fault is in
+  codegen rather than in a KGEN pass, it should be reachable with an
+  unpatched `opt`/`llc`.
+* **The handoff artifact exists.** `mojo build --emit llvm` writes a device
+  module sidecar, `*.nvptx.ll` (~200 KB for this reproducer), next to the host
+  IR. That is the input to try under stock `opt -O3` + `llc -march=nvptx64
+  -mcpu=sm_86` at the pinned commit.
+
+What could not be done from outside: the release driver compiles the pass
+options out (`MODULAR_PRODUCTION` turns each `DEFINE_CL_OPTION` into a plain
+field), so there is no way to disable an individual pass and bisect the
+pipeline without building the compiler from source.
+
 ## Related
 
 A field-multiply miscompile on the same backend (filed separately) and the CPU
