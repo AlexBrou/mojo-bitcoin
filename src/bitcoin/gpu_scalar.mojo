@@ -114,10 +114,11 @@ def reduce_once(d: Limbs) -> Limbs:
     sighash as a scalar the way ECDSA does.
 
     Takes its argument borrowed and mutates a local copy. The `var d` form,
-    which mutates the parameter in place, miscompiles here: correct on its own,
-    it produced garbage once the function was called from a test running under
-    `TestSuite`. `add_mod_order` below has always used this shape and has never
-    misbehaved. See the note in CLAUDE.md.
+    which mutates the parameter in place, is miscompiled by Mojo 1.0.0 at -O1
+    and above — the same source passes at -O0 — and returns silently corrupted
+    limbs. Fixed in nightlies after 2026-08-17; see the note in CLAUDE.md and
+    tools/mojo_optimizer_bug_repro.mojo. This shape, which `add_mod_order` has
+    always used, is unaffected and costs nothing.
     """
     var out = d.copy()
     if geq_order(out):

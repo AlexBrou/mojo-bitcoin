@@ -79,6 +79,13 @@ python3 tools/fetch_data.sh               # refresh the upstream inputs
 rather than bare `mojo`; the include path is the usual cause of a confusing
 "unable to locate module".
 
+**This targets the stable compiler.** `pixi.toml` uses the release channel
+(`conda.modular.com/max`), which resolves `mojo = ">=1.0.0,<2"` to the 1.0.0
+release. Everything here builds and passes there. Nothing depends on a nightly,
+and nothing should — the one place a nightly behaves differently is the
+optimizer bug noted under "Mojo specifics", which the code works around rather
+than requires a newer compiler to avoid.
+
 ## Layout
 
 ```
@@ -329,14 +336,29 @@ Beyond what the dependency's CLAUDE.md already lists:
 - Shifts want matching types: `x >> UInt32(i)`, not `x >> i`.
 - `external_call` is in `std.ffi`, not `std.sys.ffi`.
 - `argv()` is in `std.sys`, and includes the `--` separator.
-- **A `var` parameter mutated in place can miscompile.** `reduce_once` in
-  `gpu_scalar.mojo` was written as `def f(var d: Limbs)` mutating `d` and
-  returning `d^`. It gave correct answers in a standalone program and *garbage*
-  when called from a test running under `TestSuite` — same input, same code,
-  `geq_order` reporting True and the subtraction then producing nonsense. The
-  borrowed-parameter-plus-local-copy shape that `add_mod_order` uses is fine in
-  both contexts, so that is the shape to use. Not reduced to a minimal repro,
-  so it is written up here rather than filed.
+- **A `var` parameter mutated in place miscompiles on Mojo 1.0.0 at -O1 and
+  above.** `reduce_once` in `gpu_scalar.mojo` was written as
+  `def f(var d: Limbs)` mutating `d` and returning `d^`. Under `TestSuite` the
+  result came back corrupted — silently, no diagnostic. The discriminator that
+  settles it: the same source compiled `-O0` passes and `-O1`, `-O2`, `-O3`
+  fail, which correct code cannot do.
+
+  `tools/mojo_optimizer_bug_repro.mojo` is a self-contained 90-line
+  reproduction (only `std.testing`). All five ingredients are required: the
+  `var` parameter, the `geq_order` guard around the mutation, the real
+  subtraction, a byte round-trip on the input, and being called through
+  `TestSuite`. Remove any one and it evaporates.
+
+  **Already fixed upstream.** It reproduces on Mojo 1.0.0 (built 2026-08-09)
+  and does *not* reproduce on 1.1.0.dev2026082905. Almost certainly
+  modular/modular#6759, "TrivialRegisterPassable struct corrupted when passed
+  by value across a function-call boundary", closed 2026-08-17 — between the
+  two builds, with the same signature of silent by-value corruption across a
+  call boundary. No new issue is needed.
+
+  The workaround — borrow the parameter and mutate a local copy, which is what
+  `add_mod_order` always did — is in place and costs nothing. It can be
+  reverted once this project's toolchain moves past 1.0.0.
 - `where` is a local variable name the **compiler accepts and `mojo format`
   refuses to parse** — `error: cannot format ...: Cannot parse`, pointing at
   the declaration. The reserved-word list the dependency documents (`fn`,
