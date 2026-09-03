@@ -178,7 +178,7 @@ def puzzle_hash(q: Ge) -> Candidate:
 
 
 @fieldwise_init
-struct PinningHit(Copyable, Movable):
+struct PinningHit(Copyable):
     var sequence: UInt32
     var locktime: UInt32
     var recid: Int

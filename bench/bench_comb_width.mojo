@@ -171,9 +171,9 @@ def main() raises:
             dev.synchronize()
             var a0 = perf_counter_ns()
             dev.enqueue_function[kernel_mul](
-                dt.unsafe_ptr(),
-                ds.unsafe_ptr(),
-                dout.unsafe_ptr(),
+                dt,
+                ds,
+                dout,
                 Int64(w),
                 Int64(blocks),
                 Int64(n),

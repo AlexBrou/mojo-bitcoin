@@ -60,7 +60,7 @@ comptime MAX_NEEDLE = 32
 # ------------------------------------------------------------------ target
 
 
-struct VanityTarget(Copyable, ImplicitlyCopyable, Movable):
+struct VanityTarget(ImplicitlyCopyable):
     """What to look for, checked for possibility before any work starts.
 
     A target that cannot occur is rejected at construction rather than searched
@@ -306,7 +306,7 @@ struct ChainKey(Movable):
 
 
 @fieldwise_init
-struct VanityHit(Copyable, Movable):
+struct VanityHit(Copyable):
     var index: UInt32
     var address: String
     var wif: String

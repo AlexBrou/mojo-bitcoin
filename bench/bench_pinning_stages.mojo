@@ -239,9 +239,9 @@ def main() raises:
                 dev.synchronize()
             var t0 = perf_counter_ns()
             dev.enqueue_function[kernel_stage](
-                dtab.unsafe_ptr(),
-                dp.unsafe_ptr(),
-                df.unsafe_ptr(),
+                dtab,
+                dp,
+                df,
                 Int64(0),
                 Int64(n),
                 grid_dim=(n + block_size - 1) // block_size,

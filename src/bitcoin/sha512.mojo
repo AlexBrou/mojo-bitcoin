@@ -12,7 +12,6 @@ code compiles into a GPU kernel. `vanity_gpu.mojo` depends on that.
 """
 
 from std.bit import byte_swap
-from std.memory import unsafe_memcpy
 
 from .scrub import scrub_state512, scrub_u8, scrub_list
 from .sha512_constants import (
@@ -97,7 +96,7 @@ def compress(mut state: State, block: Block):
     state[7] += h
 
 
-struct Sha512(Copyable, Movable):
+struct Sha512(Copyable):
     """Streaming SHA-512.
 
     ```mojo
@@ -118,8 +117,18 @@ struct Sha512(Copyable, Movable):
 
     def __init__(out self):
         self.s = initial_state()
-        # Uninitialized on purpose: nothing reads a byte of `buf` that write()
-        # or the padding in _finish() has not set first.
+        # Left uninitialized, deliberately, and it is measured rather than
+        # assumed: `Block(fill=0)` costs about 4% on `sha512()` of a 64-byte
+        # message (287 ns -> 298 ns). The optimizer cannot drop the fill here
+        # because `write()` copies a runtime-length span, so it cannot prove
+        # every byte is overwritten.
+        #
+        # The invariant that makes this safe: `compress()` runs only on a full
+        # 128-byte block, which is either filled by `write()` or completed by
+        # the padding in `_finish()`. No byte is read before it is written.
+        # The one caveat is that `Sha512` is `Copyable`, so copying a
+        # partly-filled hasher also copies bytes the caller never wrote; the
+        # digest never depends on them, and `clear()` wipes the whole buffer.
         self.buf = Block(uninitialized=True)
         self.buf_len = 0
         self.total = 0
@@ -130,14 +139,12 @@ struct Sha512(Copyable, Movable):
         self.total += UInt64(n)
         var i = 0
 
-        if self.buf_len != 0:
+        if self.buf_len != 0 and n != 0:
             var take = BLOCK_SIZE - self.buf_len
             if take > n:
                 take = n
-            unsafe_memcpy(
-                dest=Pointer(to=self.buf[self.buf_len]),
-                src=data.unsafe_ptr(),
-                count=take,
+            Span(self.buf)[self.buf_len : self.buf_len + take].copy_from(
+                data[0:take]
             )
             self.buf_len += take
             i = take
@@ -146,20 +153,14 @@ struct Sha512(Copyable, Movable):
                 self.buf_len = 0
 
         while n - i >= BLOCK_SIZE:
-            unsafe_memcpy(
-                dest=Pointer(to=self.buf[0]),
-                src=data.unsafe_ptr().unsafe_offset(i),
-                count=BLOCK_SIZE,
-            )
+            Span(self.buf).copy_from(data[i : i + BLOCK_SIZE])
             compress(self.s, self.buf)
             i += BLOCK_SIZE
 
         var rest = n - i
         if rest != 0:
-            unsafe_memcpy(
-                dest=Pointer(to=self.buf[self.buf_len]),
-                src=data.unsafe_ptr().unsafe_offset(i),
-                count=rest,
+            Span(self.buf)[self.buf_len : self.buf_len + rest].copy_from(
+                data[i : i + rest]
             )
             self.buf_len += rest
 
@@ -195,9 +196,13 @@ struct Sha512(Copyable, Movable):
         """The 64-byte digest, without touching the heap."""
         self._finish()
         var out = Digest(uninitialized=True)
-        Pointer(to=out[0]).unsafe_bitcast[UInt64]().unsafe_store[width=8](
-            0, byte_swap(self.s)
-        )
+        # `unsafe_ptr()`, not `Pointer(to=out[0])`: the latter addresses one
+        # byte and this store covers all 64. `alignment=1` because a
+        # `Array[UInt8, N]` is 1-byte aligned, while the store would otherwise
+        # promise `align_of[UInt64]()` == 8.
+        out.unsafe_ptr().unsafe_bitcast[UInt64]().unsafe_store[
+            width=8, alignment=1
+        ](byte_swap(self.s))
         return out^
 
     def hexdigest(mut self) -> String:
@@ -229,7 +234,7 @@ def sha512(data: Span[UInt8, _]) -> Digest:
 # ------------------------------------------------------------------- hmac
 
 
-struct HmacSha512(Copyable, Movable):
+struct HmacSha512(Copyable):
     """HMAC-SHA512, per RFC 2104.
 
     ```mojo

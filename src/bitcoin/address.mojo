@@ -24,7 +24,7 @@ from .ripemd160 import ripemd160
 
 
 @fieldwise_init
-struct Network(Copyable, ImplicitlyCopyable, Movable):
+struct Network(ImplicitlyCopyable):
     """The per-network magic bytes.
 
     `wif` and the version bytes are needed as much as the address prefixes:

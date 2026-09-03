@@ -34,7 +34,7 @@ comptime HARDENED: UInt32 = 0x80000000
 comptime MASTER_KEY_SALT = "Bitcoin seed"
 
 
-struct ExtendedPrivkey(Copyable, ImplicitlyCopyable, Movable):
+struct ExtendedPrivkey(ImplicitlyCopyable):
     """A private key plus the chain code that lets it have children.
 
     The copy and move constructors are written out by hand: `Array` is not

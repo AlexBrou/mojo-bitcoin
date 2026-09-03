@@ -80,12 +80,21 @@ python3 tools/fetch_data.sh               # refresh the upstream inputs
 rather than bare `mojo`; the include path is the usual cause of a confusing
 "unable to locate module".
 
-**This targets the stable compiler.** `pixi.toml` uses the release channel
-(`conda.modular.com/max`), which resolves `mojo = ">=1.0.0,<2"` to the 1.0.0
-release. Everything here builds and passes there. Nothing depends on a nightly,
-and nothing should — the one place a nightly behaves differently is the
-optimizer bug noted under "Mojo specifics", which the code works around rather
-than requires a newer compiler to avoid.
+**This targets a pinned nightly, not stable.** `pixi.toml` uses
+`conda.modular.com/max-nightly` and pins `max = "==26.6.0.dev2026083005"`,
+which is Mojo `1.1.0.dev2026083005`. The nightly is what makes the NVIDIA GPU
+backend available; the exact pin keeps the `.mojoc` dependency artifacts
+reproducible, since a package is tied to the compiler that produced it.
+
+That choice changes the language rules that apply here, so check them against
+the nightly rather than against 1.0.0: `read` is a hard error rather than a
+deprecation, `InlineArray` is gone in favour of `Array`, the unprefixed raw
+memory functions (`memcpy`, `memset`) are removed, and `mojo precompile`
+writes `.mojoc`. Run `pixi run mojo --version` before assuming any of this.
+
+The two sibling repositories are different: `mojo-secp256k1` and `mojo-sha256`
+both track the release channel and build against Mojo 1.0.0. Code shared with
+them has to compile on both.
 
 ## Layout
 

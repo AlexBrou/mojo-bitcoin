@@ -406,10 +406,15 @@ struct GpuVanity(Movable):
         self.dev.enqueue_copy(dst_buf=dp, src_buf=hp)
 
         var dflags = self.dev.enqueue_create_buffer[DType.uint8](count)
+        # Pass the `DeviceBuffer`s themselves. Each is `DevicePassable` and
+        # reaches the kernel as the same pointer type, but `unsafe_ptr()` drops
+        # the link the lifetime checker uses across an asynchronous launch:
+        # `dp` is last used here, so only the stream-ordered buffer release
+        # kept it alive until the kernel ran.
         self.dev.enqueue_function[kernel_vanity](
-            self.table.unsafe_ptr(),
-            dp.unsafe_ptr(),
-            dflags.unsafe_ptr(),
+            self.table,
+            dp,
+            dflags,
             Int64(Int(start)),
             Int64(count),
             grid_dim=(count + self.block_size - 1) // self.block_size,

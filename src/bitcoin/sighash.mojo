@@ -156,7 +156,7 @@ def sighash_reference(
     return out^
 
 
-struct SighashPlan(Copyable, Movable):
+struct SighashPlan(Copyable):
     """The fixed prefix, pre-absorbed. Build once, then call `sighash` freely.
     """
 
